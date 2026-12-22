@@ -84,6 +84,9 @@ const RULES=[
 ];
 const PEOPLE=["BS Nhơn","BS Phong","BS Khánh","BS Việt","BS Thắng"];
 const KEY="hd5_group_review_v1";
+// Địa chỉ ứng dụng web Apps Script. Để trống thì trang chạy riêng trên từng máy và gửi phiếu bằng link.
+const API="https://script.google.com/macros/s/AKfycbxnmHjB6oVO7RFHhPQL7F2DSsxdvbtFc_-mF0aqTMuLZuRyx5PknOO0MAazYe7yEyA/exec";
+const SKEY="hd5_group_sync_v1";
 const T={};TERMS.forEach(t=>T[t.r]=t);
 const I={};ITEMS.forEach(x=>I[x.id]=x);
 const C={};CONV.forEach(x=>C[x.id]=x);
@@ -101,6 +104,51 @@ function cleanState(d){const r={me:-1,votes:{},final:cleanSet(d&&d.final)};if(d&
   PEOPLE.forEach((_,i)=>{const v=cleanSet(d&&d.votes&&d.votes[i]);if(Object.keys(v).length)r.votes[i]=v});return r}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("Trình duyệt không cho lưu. Hãy gửi phiếu trước khi đóng trang.")}}
 try{S=cleanState(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+// ---- Đồng bộ với Google Sheet ----
+let Y={chair:false,dirty:{},init:false},busy=false,again=false,timer=0,pend=false,last=0,stat="";
+try{const y=JSON.parse(localStorage.getItem(SKEY));if(y&&typeof y==="object")Y={chair:!!y.chair,dirty:y.dirty||{},init:!!y.init}}catch(e){}
+const saveY=()=>{try{localStorage.setItem(SKEY,JSON.stringify(Y))}catch(e){}};
+const canFinal=()=>!API||Y.chair;
+const setOf=w=>w==="F"?S.final:(S.votes[w]||(S.votes[w]={}));
+function mark(w,id){if(!API)return;Y.dirty[w+"|"+id]=1;saveY();stat="Đang lưu…";head();clearTimeout(timer);timer=setTimeout(sync,900)}
+function label(id){return C[id]?"Quy ước: "+C[id].t:T[id].en}
+async function sync(){
+  if(!API)return;if(busy){again=true;return}
+  busy=true;const sent={},changes=[];
+  for(const key of Object.keys(Y.dirty)){const i=key.indexOf("|"),w0=key.slice(0,i),id=key.slice(i+1),w=w0==="F"?"F":+w0;
+    if(!known(id)||(w!=="F"&&!PEOPLE[w])){delete Y.dirty[key];continue}
+    const v=setOf(w)[id];if(v&&!complete(v))continue;
+    sent[key]=JSON.stringify(v||null);changes.push({w,id,c:v?v.c:"",t:v&&v.t||"",n:v&&v.n||"",l:label(id)})}
+  const ab=new AbortController(),to=setTimeout(()=>ab.abort(),30000);
+  try{
+    const j=await(await fetch(API,{method:"POST",body:JSON.stringify({changes}),signal:ab.signal})).json();
+    if(!j.ok)throw Error(j.e);
+    for(const k in sent){const i=k.indexOf("|"),w=k.slice(0,i);if(JSON.stringify(setOf(w==="F"?"F":+w)[k.slice(i+1)]||null)===sent[k])delete Y.dirty[k]}
+    const ch=merge(j.rows);
+    last=Date.now();stat="";saveY();save();
+    if(ch.size)pend=ch.has("mine")||pend==="all"?"all":"final";
+    flushRender();head()
+  }catch(e){stat="Chưa kết nối được. Phiếu vẫn lưu trên máy này và sẽ tự gửi lại.";head()}
+  finally{clearTimeout(to);busy=false;const more=again||Object.keys(Y.dirty).some(k=>!(k in sent)&&ready(k));again=false;if(more&&!stat.startsWith("Chưa"))setTimeout(sync,300)}}
+function ready(k){const i=k.indexOf("|"),w=k.slice(0,i),v=setOf(w==="F"?"F":+w)[k.slice(i+1)];return!v||complete(v)}
+// Bản trên Sheet là bản chính, trừ các mục máy này vừa sửa mà chưa gửi xong
+function merge(rows){
+  const srv={F:{}},ch=new Set();PEOPLE.forEach((_,i)=>srv[i]={});
+  (Array.isArray(rows)?rows:[]).forEach(([w,id,c,t,n])=>{if(srv[w])srv[w][id]={c,t,n}});
+  for(const w of Object.keys(srv)){const isF=w==="F",wk=isF?"F":+w,cur=setOf(wk),inn=cleanSet(srv[w]);
+    for(const id of new Set([...Object.keys(cur),...Object.keys(inn)])){
+      if(Y.dirty[w+"|"+id])continue;
+      if(!inn[id]&&!Y.init&&complete(cur[id])){Y.dirty[w+"|"+id]=1;continue}
+      if(inn[id]&&cur[id]&&inn[id].c===cur[id].c&&(inn[id].t||"").trim()===(cur[id].t||"").trim()&&(inn[id].n||"").trim()===(cur[id].n||"").trim())continue;
+      if(!inn[id]&&!cur[id])continue;
+      if(inn[id])cur[id]=inn[id];else delete cur[id];
+      ch.add(wk===S.me?"mine":"other")}}
+  Y.init=true;return ch}
+function flushRender(){if(!pend)return;const a=document.activeElement;if(a&&a.matches("#main input,#main textarea,select"))return;
+  const p=pend;pend=false;if(p==="all"||tab==="final"){const y=scrollY,x=$("#paste")&&$("#paste").value;render();if(x&&$("#paste"))$("#paste").value=x;scrollTo(0,y)}}
+if(API){setInterval(()=>{flushRender();if(!document.hidden&&!busy&&Date.now()-last>(tab==="final"?8000:20000)){last=Date.now();sync()}},1000);
+  addEventListener("online",sync);document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync()})}
+
 let tt;function toast(m){const e=$("#toast");e.textContent=m;e.hidden=false;clearTimeout(tt);tt=setTimeout(()=>e.hidden=true,3500)}
 const mine=()=>S.votes[S.me]||(S.votes[S.me]={});
 const complete=v=>!!v&&(v.c!=="o"||!!(v.t||"").trim());
@@ -130,8 +178,8 @@ function unpack(s){const o=JSON.parse(unb64(s));if(!PEOPLE[o.w])throw 0;const d=
   Object.keys(o.o||{}).forEach(id=>d[id]={c:"o",t:o.o[id],n:o.n&&o.n[id]});return{w:o.w,d:cleanSet(d)}}
 function importText(txt){const m=[...txt.matchAll(/#p=([\w-]+)/g)];const got=[];let bad=0;
   m.forEach(x=>{try{const u=unpack(x[1]);const cur=S.votes[u.w];
-    if(u.w===S.me&&cur&&Object.keys(cur).length&&JSON.stringify(cleanSet(cur))!==JSON.stringify(u.d)&&!confirm("Link này là phiếu của "+PEOPLE[u.w]+", trùng với người đang chọn trên máy này. Thay phiếu đang có?"))return;
-    S.votes[u.w]=u.d;got.push(PEOPLE[u.w]+" ("+doneCount(u.d)+"/"+REVIEW.length+")")}catch(e){bad++}});
+    if(!API&&u.w===S.me&&cur&&Object.keys(cur).length&&JSON.stringify(cleanSet(cur))!==JSON.stringify(u.d)&&!confirm("Link này là phiếu của "+PEOPLE[u.w]+", trùng với người đang chọn trên máy này. Thay phiếu đang có?"))return;
+    if(API){const c=setOf(u.w);for(const id in u.d)if(!c[id]){c[id]=u.d[id];mark(u.w,id)}}else S.votes[u.w]=u.d;got.push(PEOPLE[u.w]+" ("+doneCount(u.d)+"/"+REVIEW.length+")")}catch(e){bad++}});
   if(got.length)save();return{got,bad,n:m.length}}
 function fromHash(){if(!location.hash.startsWith("#p="))return;const r=importText(location.hash);history.replaceState(null,"",location.pathname+location.search);
   if(r.got.length){tab="final";render();toast("Đã nhận phiếu: "+r.got.join(", "))}else if(r.bad)toast("Link phiếu bị cắt hoặc hỏng. Nhờ người gửi gửi lại.")}
@@ -167,7 +215,7 @@ function card(id,scope){
 const pick='<div class="card"><b>Chọn tên anh/chị ở góc trên</b> để bắt đầu.</div>';
 function viewVote(){
   if(S.me<0)return pick;
-  return`<div class="card"><b>Nhóm chỉ cần duyệt ${REVIEW.length} mục.</b> Chọn một phương án cho mỗi mục, xong bấm <b>Gửi phiếu</b>. Phiếu lưu trên trình duyệt này cho đến khi anh/chị gửi.
+  return`<div class="card"><b>Nhóm chỉ cần duyệt ${REVIEW.length} mục.</b> Chọn một phương án cho mỗi mục, ${API?"trang tự lưu vào bảng chung của nhóm. Có thể duyệt tiếp trên máy khác, chỉ cần chọn đúng tên.":"xong bấm <b>Gửi phiếu</b>. Phiếu lưu trên trình duyệt này cho đến khi anh/chị gửi."}
   <details style="margin-top:8px"><summary>Quy ước Q1–Q10 đã thống nhất</summary><table>${RULES.map(r=>`<tr>${r.map(x=>`<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></details></div>
   <h2>Sai nghĩa hoặc trùng khái niệm (${ITEMS.filter(x=>x.p===1).length})</h2>${ITEMS.filter(x=>x.p===1).map(x=>card(x.id,"vote")).join("")}
   <h2>Nên xem lại (${ITEMS.filter(x=>x.p===2).length})</h2>${ITEMS.filter(x=>x.p===2).map(x=>card(x.id,"vote")).join("")}
@@ -178,25 +226,26 @@ function restList(){
   return`<div class="card lite"><div class="meta"><span class="tag">Dòng ${id}</span><span class="tag">${esc(t.icd)}</span>${convOf[t.r]?'<span class="tag">Theo quy ước chung</span>':""}</div><div class="en">${esc(t.en)}</div><div>${esc(t.v)}</div>
   ${v||draft[id]?`<div class="extra"><input type="text" data-text="${id}" data-scope="vote" aria-label="Bản dịch đề nghị" placeholder="Bản dịch đề nghị" value="${esc(v&&v.t)}"><input type="text" data-note="${id}" aria-label="Lý do" placeholder="Lý do (không bắt buộc)" value="${esc(v&&v.n)}"><div><button class="btn" data-drop="${id}">Bỏ đề nghị</button></div></div>`:`<div style="margin-top:6px"><button class="btn" data-flag="${id}">Đề nghị sửa</button></div>`}</div>`}).join("")}
 function viewRest(){if(S.me<0)return pick;
-  return`<div class="card">Các thuật ngữ này không thấy vướng mắc đáng kể và sẽ giữ bản lượt 1. Nếu thấy cần sửa, bấm <b>Đề nghị sửa</b>; mục đó sẽ được gửi kèm phiếu.</div><input type="text" id="q" aria-label="Tìm" placeholder="Tìm tiếng Anh, tiếng Việt, ICD-10, số dòng" value="${esc(q)}"><div id="rest" style="margin-top:8px">${restList()}</div>`}
+  return`<div class="card">Các thuật ngữ này không thấy vướng mắc đáng kể và sẽ giữ bản lượt 1. Nếu thấy cần sửa, bấm <b>Đề nghị sửa</b>; mục đó sẽ được chuyển cho người tổng hợp.</div><input type="text" id="q" aria-label="Tìm" placeholder="Tìm tiếng Anh, tiếng Việt, ICD-10, số dòng" value="${esc(q)}"><div id="rest" style="margin-top:8px">${restList()}</div>`}
 function viewFinal(){
   const ids=[...REVIEW,...extraIds()];
   const isSplit=id=>new Set(PEOPLE.map((_,i)=>(S.votes[i]||{})[id]).filter(complete).map(v=>v.c+(v.t||"").trim())).size>1;
   const open=ids.filter(id=>!complete(S.final[id])),sp=ids.filter(isSplit);
   const show=ff==="open"?open:ff==="split"?sp:ids;
-  return`<div class="card"><b>Dành cho người tổng hợp.</b> Dán các tin nhắn có link phiếu vào ô dưới, hoặc họp nhóm rồi chốt trực tiếp từng mục.
-  <div class="extra"><textarea id="paste" rows="3" aria-label="Link phiếu" placeholder="Dán một hoặc nhiều link phiếu"></textarea>
-  <div class="row"><button class="btn pri" id="imp">Nhận phiếu</button><button class="btn" id="maj">Chốt theo đa số</button></div>
+  return`<div class="card">${API?`<b>${Y.chair?"Đang bật chế độ chốt.":"Chế độ xem."}</b> Phiếu của nhóm tự cập nhật sau vài giây. ${Y.chair?"":"Chỉ người tổng hợp cần bật chế độ chốt."} <button class="btn" id="out">${Y.chair?"Tắt":"Bật chế độ chốt"}</button>`:"<b>Dành cho người tổng hợp.</b> Dán các tin nhắn có link phiếu vào ô dưới, hoặc họp nhóm rồi chốt trực tiếp từng mục."}
+  <div class="extra">${canFinal()?`${API?"<details><summary>Nhận phiếu đã gửi bằng link</summary>":""}<textarea id="paste" rows="3" aria-label="Link phiếu" placeholder="Dán một hoặc nhiều link phiếu"></textarea><button class="btn" id="imp" style="margin-top:6px">Nhận phiếu</button>${API?"</details>":""}
+  <div class="row"><button class="btn pri" id="maj">Chốt theo đa số</button></div>`:""}
   <div class="row">${PEOPLE.map((p,i)=>`<span class="tag ${doneCount(S.votes[i])===REVIEW.length?"ok":""}">${p}: ${doneCount(S.votes[i])}/${REVIEW.length}</span>`).join("")}</div></div></div>
   <div class="card"><b>Xuất kết quả.</b> Đã chốt ${ids.length-open.length}/${ids.length} mục.
-  <div class="row" style="margin-top:8px"><button class="btn pri" id="csv">Tải CSV bản cuối</button><button class="btn" id="ai">Sao chép bảng cho AI</button><button class="btn" id="bak">Tải tệp dự phòng</button><button class="btn" id="res">Khôi phục</button><input type="file" id="file" accept=".json" hidden></div></div>
+  <div class="row" style="margin-top:8px"><button class="btn pri" id="csv">Tải CSV bản cuối</button><button class="btn" id="ai">Sao chép bảng cho AI</button><button class="btn" id="bak">Tải tệp dự phòng</button>${API?"":`<button class="btn" id="res">Khôi phục</button>`}<input type="file" id="file" accept=".json" hidden></div></div>
   <div class="row"><label class="row muted">Hiện <select id="ff" class="me"><option value="all">Tất cả (${ids.length})</option><option value="open">Chưa chốt (${open.length})</option><option value="split">Ý kiến khác nhau (${sp.length})</option></select></label></div>
   ${show.map(id=>card(id,"final")).join("")||'<div class="card">Không có mục nào.</div>'}`}
 function head(){
   const n=S.me<0?0:doneCount(S.votes[S.me]);
   $("#prog").textContent=S.me<0?REVIEW.length+" mục cần cả nhóm duyệt":"Đã chọn "+n+"/"+REVIEW.length+" mục";
+  if(API)$("#prog").textContent+=" · "+(stat||"Đã đồng bộ");
   $("#footmsg").textContent=n===REVIEW.length?"Đã đủ, có thể gửi phiếu.":"Còn "+(REVIEW.length-n)+" mục chưa chọn.";
-  $("#foot").hidden=tab==="final"||S.me<0;
+  $("#foot").hidden=tab==="final"||S.me<0;$("#send").hidden=!!API;if(API)$("#footmsg").textContent=(n===REVIEW.length?"Đã duyệt đủ. ":"Còn "+(REVIEW.length-n)+" mục chưa chọn. ")+(stat||"Đã lưu vào bảng chung.");
   document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===tab))}
 function render(){$("#me").value=S.me;$("#main").innerHTML=tab==="vote"?viewVote():tab==="rest"?viewRest():viewFinal();if($("#ff"))$("#ff").value=ff;head()}
 function redraw(id,scope){const e=document.getElementById("card-"+id);if(!e)return;if(scope==="final"){const y=scrollY;render();scrollTo(0,y)}else e.outerHTML=card(id,scope);head()}
@@ -221,7 +270,7 @@ async function send(){const n=doneCount(S.votes[S.me]);if(!Object.values(S.votes
   if(navigator.share&&matchMedia("(pointer:coarse)").matches){try{await navigator.share({text:s});return}catch(e){if(e.name==="AbortError")return}}
   if(await copy(s))toast("Đã sao chép phiếu. Dán vào nhóm chat để gửi.");else prompt("Sao chép dòng này để gửi:",s)}
 function majority(){let n=0;[...REVIEW,...extraIds()].forEach(id=>{if(complete(S.final[id]))return;const m={};let tot=0;PEOPLE.forEach((_,i)=>{const v=(S.votes[i]||{})[id];if(!complete(v))return;tot++;const k=v.c+"|"+(v.t||"").trim();(m[k]=m[k]||{n:0,v}).n++});
-  const b=Object.values(m).sort((a,b)=>b.n-a.n)[0];if(tot>1&&b.n*2>tot){S.final[id]=b.v.c==="o"?{c:"o",t:b.v.t.trim()}:{c:b.v.c};n++}});
+  const b=Object.values(m).sort((a,b)=>b.n-a.n)[0];if(tot>1&&b.n*2>tot){S.final[id]=b.v.c==="o"?{c:"o",t:b.v.t.trim()}:{c:b.v.c};mark("F",id);n++}});
   save();render();toast(n?"Đã chốt "+n+" mục có quá nửa số phiếu.":"Chưa có mục nào đạt quá nửa với ít nhất 2 phiếu.")}
 
 // ---- Sự kiện ----
@@ -230,27 +279,27 @@ $("#me").onchange=e=>{S.me=+e.target.value;draft={};save();render()};
 $("#send").onclick=send;
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
   if(d.tab){tab=d.tab;render();scrollTo(0,0)}
-  else if(d.set){const o=d.scope==="final"?S.final:mine(),old=o[d.id]||{},same=b.getAttribute("aria-pressed")==="true";
+  else if(d.set){if(d.scope==="final"&&!canFinal())return toast("Bấm Bật chế độ chốt ở đầu trang trước.");const o=d.scope==="final"?S.final:mine(),old=o[d.id]||{},same=b.getAttribute("aria-pressed")==="true";
     if(same&&d.scope==="final")delete o[d.id];
     else if(!same){o[d.id]={c:d.set};if(d.set==="o")o[d.id].t=d.x??"";if(old.n)o[d.id].n=old.n}
-    save();redraw(d.id,d.scope);if(d.set==="o"&&d.x===undefined){const i=document.querySelector(`#card-${d.id} [data-text]`);if(i)i.focus()}}
+    save();mark(d.scope==="final"?"F":S.me,d.id);redraw(d.id,d.scope);if(d.set==="o"&&d.x===undefined){const i=document.querySelector(`#card-${d.id} [data-text]`);if(i)i.focus()}}
   else if(d.flag){draft[d.flag]=1;$("#rest").innerHTML=restList();document.querySelector(`[data-text="${d.flag}"]`).focus()}
-  else if(d.drop){delete draft[d.drop];delete mine()[d.drop];save();$("#rest").innerHTML=restList()}
+  else if(d.drop){delete draft[d.drop];delete mine()[d.drop];save();mark(S.me,d.drop);$("#rest").innerHTML=restList()}
   else if(b.id==="imp"){const r=importText($("#paste").value);if(!r.n)toast("Không thấy link phiếu nào.");else{render();toast((r.got.length?"Đã nhận: "+r.got.join(", ")+". ":"")+(r.bad?r.bad+" link bị hỏng.":""))}}
-  else if(b.id==="maj")majority();else if(b.id==="csv")csv();else if(b.id==="ai")ai();
+  else if(b.id==="maj")majority();else if(b.id==="out"){Y.chair=!Y.chair;saveY();render()}else if(b.id==="csv")csv();else if(b.id==="ai")ai();
   else if(b.id==="bak")down("HD5_duyet_nhom_du_phong_"+day()+".json",JSON.stringify({app:"hd5_duyet_nhom",...S}),"application/json");
   else if(b.id==="res")$("#file").click()});
 document.addEventListener("input",e=>{const d=e.target.dataset;
   if(e.target.id==="q"){q=e.target.value;$("#rest").innerHTML=restList()}
-  else if(d.text){const o=d.scope==="final"?S.final:mine();o[d.text]={...(o[d.text]||{}),c:"o",t:e.target.value};save();head()}
-  else if(d.note){const o=mine();if(!o[d.note])o[d.note]={c:"o",t:""};o[d.note].n=e.target.value;save()}});
+  else if(d.text){const o=d.scope==="final"?S.final:mine();o[d.text]={...(o[d.text]||{}),c:"o",t:e.target.value};save();mark(d.scope==="final"?"F":S.me,d.text);head()}
+  else if(d.note){const o=mine();if(!o[d.note])o[d.note]={c:"o",t:""};o[d.note].n=e.target.value;save();mark(S.me,d.note)}});
 document.addEventListener("change",async e=>{
   if(e.target.id==="ff"){ff=e.target.value;render()}
   else if(e.target.dataset.text&&e.target.dataset.scope==="final")redraw(e.target.dataset.text,"final");
   else if(e.target.dataset.text&&document.getElementById("card-"+e.target.dataset.text))head();
   else if(e.target.id==="file"&&e.target.files[0]){try{const j=JSON.parse(await e.target.files[0].text());if(j.app!=="hd5_duyet_nhom")throw 0;if(confirm("Thay toàn bộ dữ liệu trên trình duyệt này bằng tệp đã chọn?")){S=cleanState(j);save();render();toast("Đã khôi phục.")}}catch(x){toast("Tệp không đúng định dạng.")}}});
 addEventListener("hashchange",fromHash);
-render();fromHash();
+render();fromHash();sync();
 </script>
 <footer class="w muted" style="margin-top:20px">Bản cũ: <a href="luot1.html">duyệt lượt 1</a>, <a href="luot0.html">lượt soát đầu</a>.</footer>
 </body>
