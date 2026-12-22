@@ -82,7 +82,9 @@ const RULES=[
   ["Q9", "Vasovagal", "\"phế vị\" (ngất phế vị, hội chứng phế vị)"],
   ["Q10", "Ngoặc đơn trong thuật ngữ", "Giữ như bản các BS đã soát"]
 ];
-const PEOPLE=["BS Nhơn","BS Phong","BS Khánh","BS Việt","BS Thắng"];
+const PEOPLE=["BS Nhơn","BS Phong","BS Khánh","BS Việt","BS Thắng"]; // thứ tự khớp với Apps Script, không đổi
+const ACTIVE=[1,3],CHAIR=3; // BS Phong, BS Việt; BS Việt chốt
+const votesOf=id=>ACTIVE.map(i=>({i,v:(S.votes[i]||{})[id]})).filter(x=>complete(x.v));
 const KEY="hd5_group_review_v1";
 // Địa chỉ ứng dụng web Apps Script. Để trống thì trang chạy riêng trên từng máy và gửi phiếu bằng link.
 const API="https://script.google.com/macros/s/AKfycbxnmHjB6oVO7RFHhPQL7F2DSsxdvbtFc_-mF0aqTMuLZuRyx5PknOO0MAazYe7yEyA/exec";
@@ -100,7 +102,7 @@ const known=id=>I[id]||C[id]||(T[id]&&!T[id].dup);
 function cleanSet(o){const r={};if(o&&typeof o==="object")for(const id of Object.keys(o)){const v=o[id];if(!known(id)||!v||!["p","k","o"].includes(v.c))continue;
   if(v.c==="p"&&!I[id]&&!C[id])continue;
   const x={c:v.c};if(v.c==="o"){if(C[id])continue;x.t=String(v.t??"").slice(0,400)}if(v.n)x.n=String(v.n).slice(0,400);r[id]=x}return r}
-function cleanState(d){const r={me:-1,votes:{},final:cleanSet(d&&d.final)};if(d&&Number.isInteger(d.me)&&PEOPLE[d.me])r.me=d.me;
+function cleanState(d){const r={me:-1,votes:{},final:cleanSet(d&&d.final)};if(d&&Number.isInteger(d.me)&&ACTIVE.includes(d.me))r.me=d.me;
   PEOPLE.forEach((_,i)=>{const v=cleanSet(d&&d.votes&&d.votes[i]);if(Object.keys(v).length)r.votes[i]=v});return r}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("Trình duyệt không cho lưu. Hãy gửi phiếu trước khi đóng trang.")}}
 try{S=cleanState(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
@@ -108,7 +110,7 @@ try{S=cleanState(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
 let Y={chair:false,dirty:{},init:false},busy=false,again=false,timer=0,pend=false,last=0,stat="Đang kết nối…";
 try{const y=JSON.parse(localStorage.getItem(SKEY));if(y&&typeof y==="object")Y={chair:!!y.chair,dirty:y.dirty||{},init:!!y.init}}catch(e){}
 const saveY=()=>{try{localStorage.setItem(SKEY,JSON.stringify(Y))}catch(e){}};
-const canFinal=()=>!API||Y.chair;
+const canFinal=()=>S.me===CHAIR;
 const setOf=w=>w==="F"?S.final:(S.votes[w]||(S.votes[w]={}));
 function mark(w,id){if(!API)return;Y.dirty[w+"|"+id]=1;saveY();stat="Đang lưu…";head();clearTimeout(timer);timer=setTimeout(sync,900)}
 function label(id){return C[id]?"Quy ước: "+C[id].t:T[id].en}
@@ -166,14 +168,14 @@ function statusOf(t){
   const c=convOf[t.r],d=S.final[t.r];
   if((I[t.r]&&!complete(d))||(d&&!complete(d))||(c&&!S.final[c.id])||(!I[t.r]&&!d&&flagged(t.r)))return"Chưa chốt";
   return finalOf(t)===t.v?"Giữ lượt 1":"Đã sửa"}
-const flagged=id=>PEOPLE.some((_,i)=>S.votes[i]&&complete(S.votes[i][id]));
+const flagged=id=>votesOf(id).length>0;
 const extraIds=()=>TERMS.filter(t=>!t.dup&&!I[t.r]&&(flagged(t.r)||S.final[t.r])).map(t=>String(t.r));
 
 // ---- Phiếu dạng link ----
 function b64(s){let b="";new TextEncoder().encode(s).forEach(x=>b+=String.fromCharCode(x));return btoa(b).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
 function unb64(s){const b=atob(s.replace(/-/g,"+").replace(/_/g,"/"));return new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(b,c=>c.charCodeAt(0)))}
 function pack(i){const o={w:i,p:[],k:[],o:{},n:{}};for(const[id,v]of Object.entries(S.votes[i]||{})){if(!complete(v))continue;if(v.c==="o")o.o[id]=v.t.trim();else o[v.c].push(id);if(v.n)o.n[id]=v.n}return b64(JSON.stringify(o))}
-function unpack(s){const o=JSON.parse(unb64(s));if(!PEOPLE[o.w])throw 0;const d={};
+function unpack(s){const o=JSON.parse(unb64(s));if(!ACTIVE.includes(o.w))throw 0;const d={};
   for(const c of["p","k"])(Array.isArray(o[c])?o[c]:[]).forEach(id=>d[id]={c,n:o.n&&o.n[id]});
   Object.keys(o.o||{}).forEach(id=>d[id]={c:"o",t:o.o[id],n:o.n&&o.n[id]});return{w:o.w,d:cleanSet(d)}}
 function importText(txt){const m=[...txt.matchAll(/#p=([\w-]+)/g)];const got=[];let bad=0;
@@ -185,37 +187,37 @@ function fromHash(){if(!location.hash.startsWith("#p="))return;const r=importTex
   if(r.got.length){tab="final";render();toast("Đã nhận phiếu: "+r.got.join(", "))}else if(r.bad)toast("Link phiếu bị cắt hoặc hỏng. Nhờ người gửi gửi lại.")}
 
 // ---- Vẽ ----
-function names(id,c,t){return PEOPLE.filter((_,i)=>{const v=(S.votes[i]||{})[id];return complete(v)&&v.c===c&&(c!=="o"||v.t.trim()===t)})}
+function names(id,c,t){return votesOf(id).filter(({v})=>v.c===c&&(c!=="o"||v.t.trim()===t)).map(x=>PEOPLE[x.i])}
 function opts(id,cur,scope){
   const it=I[id],c=C[id],t=T[id],all=scope==="final",o=[];
-  const nm=(k,x)=>{if(!all)return"";const a=names(id,k,x);return a.length?`<span class="who">${a.length} phiếu: ${esc(a.join(", "))}</span>`:""};
+  const nm=(k,x)=>{if(!all)return"";const a=names(id,k,x);return a.length?`<span class="who">${esc(a.join(", "))} chọn</span>`:""};
   const btn=(k,label,text,x)=>`<button class="opt" data-set="${k}" data-id="${id}" data-scope="${scope}" ${x!==undefined?`data-x="${esc(x)}"`:""} aria-pressed="${!!cur&&cur.c===k&&(x===undefined||(cur.t||"").trim()===x)}"><small>${label}</small><b>${esc(text)}</b>${nm(k,x)}</button>`;
   if(it||c)o.push(btn("p","Theo đề xuất",(it||c).prop));
   o.push(btn("k","Giữ lượt 1",c?c.cur:t.v));
   if(!c){
-    const seen=[];if(all)PEOPLE.forEach((_,i)=>{const v=(S.votes[i]||{})[id];if(complete(v)&&v.c==="o"&&!seen.includes(v.t.trim()))seen.push(v.t.trim())});
+    const seen=[];if(all)votesOf(id).forEach(({v})=>{if(v.c==="o"&&!seen.includes(v.t.trim()))seen.push(v.t.trim())});
     seen.forEach(x=>o.push(btn("o","Bản khác",x,x)));
     const own=!!cur&&cur.c==="o"&&!seen.includes((cur.t||"").trim());
     o.push(`<button class="opt" data-set="o" data-id="${id}" data-scope="${scope}" aria-pressed="${own}"><small>${all?"Tự nhập":"Khác"}</small><b>Nhập bản dịch khác</b></button>`);
     if(own)o.push(`<input type="text" data-text="${id}" data-scope="${scope}" aria-label="Bản dịch khác" placeholder="Bản dịch đề nghị" value="${esc(cur.t)}">`)}
   return`<div class="opts">${o.join("")}</div>`}
-function notes(id){return PEOPLE.map((p,i)=>{const v=(S.votes[i]||{})[id];return v&&v.n?`<div class="muted">${p}: ${esc(v.n)}</div>`:""}).join("")}
+function notes(id){return ACTIVE.map(i=>{const v=(S.votes[i]||{})[id];return v&&v.n?`<div class="muted">${PEOPLE[i]}: ${esc(v.n)}</div>`:""}).join("")}
 function card(id,scope){
   const it=I[id],c=C[id],t=T[id],cur=scope==="final"?S.final[id]:(S.votes[S.me]||{})[id];
-  const vs=scope==="final"?PEOPLE.map((_,i)=>(S.votes[i]||{})[id]).filter(complete):[];
+  const vs=scope==="final"?votesOf(id).map(x=>x.v):[];
   const split=new Set(vs.map(v=>v.c+(v.t||""))).size>1;
   return`<section class="card ${complete(cur)?"done":""}" id="card-${id}">
   <div class="meta">${c?`<span class="tag">Quy ước, ${c.rows.length} dòng</span>`:`<span class="tag">Dòng ${id}</span><span class="tag">${esc(t.icd)}</span><span class="tag">BS ${esc(t.w)} dịch</span>`}
   ${it?`<span class="tag p${it.p}">${it.p===1?"Sai nghĩa hoặc trùng":"Nên xem lại"}</span>`:""}${split?'<span class="tag warn">Ý kiến khác nhau</span>':""}${complete(cur)?`<span class="tag ok">${scope==="final"?"Đã chốt":"Đã chọn"}</span>`:""}</div>
   <div class="en">${esc(c?c.t:t.en)}</div>
-  <p class="why">${it||c?esc((it||c).why):"Thuật ngữ do thành viên trong nhóm nêu thêm."}${c?`<br><span class="muted">Dòng: ${c.rows.join(", ")}</span>`:""}</p>
+  <p class="why">${it||c?esc((it||c).why):"Thuật ngữ do người duyệt nêu thêm."}${c?`<br><span class="muted">Dòng: ${c.rows.join(", ")}</span>`:""}</p>
   ${opts(id,cur,scope)}
-  ${scope==="final"?`<div class="extra">${notes(id)}</div>`:`<div class="extra">${cur?`<input type="text" data-note="${id}" aria-label="Ghi chú" placeholder="Ghi chú cho nhóm (không bắt buộc)" value="${esc(cur.n)}">`:""}${t&&!c?`<details class="muted"><summary>Bản AI và bản BS dịch</summary>AI: ${esc(t.ai)}<br>BS dịch, sau tổng hợp: ${esc(t.b)}</details>`:""}</div>`}
+  ${scope==="final"?`<div class="extra">${notes(id)}</div>`:`<div class="extra">${cur?`<input type="text" data-note="${id}" aria-label="Ghi chú" placeholder="Ghi chú (không bắt buộc)" value="${esc(cur.n)}">`:""}${t&&!c?`<details class="muted"><summary>Bản AI và bản BS dịch</summary>AI: ${esc(t.ai)}<br>BS dịch, sau tổng hợp: ${esc(t.b)}</details>`:""}</div>`}
   </section>`}
 const pick='<div class="card"><b>Chọn tên anh/chị ở góc trên</b> để bắt đầu.</div>';
 function viewVote(){
   if(S.me<0)return pick;
-  return`<div class="card"><b>Nhóm chỉ cần duyệt ${REVIEW.length} mục.</b> Chọn một phương án cho mỗi mục, ${API?"trang tự lưu vào bảng chung của nhóm. Có thể duyệt tiếp trên máy khác, chỉ cần chọn đúng tên.":"xong bấm <b>Gửi phiếu</b>. Phiếu lưu trên trình duyệt này cho đến khi anh/chị gửi."}
+  return`<div class="card"><b>Còn ${REVIEW.length} mục cần duyệt.</b> Chọn một phương án cho mỗi mục, ${API?"trang tự lưu vào bảng chung. Có thể duyệt tiếp trên máy khác, chỉ cần chọn đúng tên.":"xong bấm <b>Gửi phiếu</b>. Phiếu lưu trên trình duyệt này cho đến khi anh/chị gửi."}
   <details style="margin-top:8px"><summary>Quy ước Q1–Q10 đã thống nhất</summary><table>${RULES.map(r=>`<tr>${r.map(x=>`<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</table></details></div>
   <h2>Sai nghĩa hoặc trùng khái niệm (${ITEMS.filter(x=>x.p===1).length})</h2>${ITEMS.filter(x=>x.p===1).map(x=>card(x.id,"vote")).join("")}
   <h2>Nên xem lại (${ITEMS.filter(x=>x.p===2).length})</h2>${ITEMS.filter(x=>x.p===2).map(x=>card(x.id,"vote")).join("")}
@@ -226,23 +228,23 @@ function restList(){
   return`<div class="card lite"><div class="meta"><span class="tag">Dòng ${id}</span><span class="tag">${esc(t.icd)}</span>${convOf[t.r]?'<span class="tag">Theo quy ước chung</span>':""}</div><div class="en">${esc(t.en)}</div><div>${esc(t.v)}</div>
   ${v||draft[id]?`<div class="extra"><input type="text" data-text="${id}" data-scope="vote" aria-label="Bản dịch đề nghị" placeholder="Bản dịch đề nghị" value="${esc(v&&v.t)}"><input type="text" data-note="${id}" aria-label="Lý do" placeholder="Lý do (không bắt buộc)" value="${esc(v&&v.n)}"><div><button class="btn" data-drop="${id}">Bỏ đề nghị</button></div></div>`:`<div style="margin-top:6px"><button class="btn" data-flag="${id}">Đề nghị sửa</button></div>`}</div>`}).join("")}
 function viewRest(){if(S.me<0)return pick;
-  return`<div class="card">Các thuật ngữ này không thấy vướng mắc đáng kể và sẽ giữ bản lượt 1. Nếu thấy cần sửa, bấm <b>Đề nghị sửa</b>; mục đó sẽ được chuyển cho người tổng hợp.</div><input type="text" id="q" aria-label="Tìm" placeholder="Tìm tiếng Anh, tiếng Việt, ICD-10, số dòng" value="${esc(q)}"><div id="rest" style="margin-top:8px">${restList()}</div>`}
+  return`<div class="card">Các thuật ngữ này không thấy vướng mắc đáng kể và sẽ giữ bản lượt 1. Nếu thấy cần sửa, bấm <b>Đề nghị sửa</b>; mục đó sẽ được chuyển cho BS Việt chốt.</div><input type="text" id="q" aria-label="Tìm" placeholder="Tìm tiếng Anh, tiếng Việt, ICD-10, số dòng" value="${esc(q)}"><div id="rest" style="margin-top:8px">${restList()}</div>`}
 function viewFinal(){
   const ids=[...REVIEW,...extraIds()];
-  const isSplit=id=>new Set(PEOPLE.map((_,i)=>(S.votes[i]||{})[id]).filter(complete).map(v=>v.c+(v.t||"").trim())).size>1;
+  const isSplit=id=>new Set(votesOf(id).map(x=>x.v).map(v=>v.c+(v.t||"").trim())).size>1;
   const open=ids.filter(id=>!complete(S.final[id])),sp=ids.filter(isSplit);
   const show=ff==="open"?open:ff==="split"?sp:ids;
-  return`<div class="card">${API?`<b>${Y.chair?"Đang bật chế độ chốt.":"Chế độ xem."}</b> Phiếu của nhóm tự cập nhật sau vài giây. ${Y.chair?"":"Chỉ người tổng hợp cần bật chế độ chốt."} <button class="btn" id="out">${Y.chair?"Tắt":"Bật chế độ chốt"}</button>`:"<b>Dành cho người tổng hợp.</b> Dán các tin nhắn có link phiếu vào ô dưới, hoặc họp nhóm rồi chốt trực tiếp từng mục."}
+  return`<div class="card"><b>${canFinal()?"BS Việt chốt bản cuối tại đây.":"Chỉ xem. BS Việt là người chốt."}</b> ${canFinal()?"Có thể chốt thẳng từng mục, không cần duyệt riêng ở tab Cần duyệt.":""} Ý kiến của hai người tự cập nhật sau vài giây.
   <div class="extra">${canFinal()?`${API?"<details><summary>Nhận phiếu đã gửi bằng link</summary>":""}<textarea id="paste" rows="3" aria-label="Link phiếu" placeholder="Dán một hoặc nhiều link phiếu"></textarea><button class="btn" id="imp" style="margin-top:6px">Nhận phiếu</button>${API?"</details>":""}
-  <div class="row"><button class="btn pri" id="maj">Chốt theo đa số</button></div>`:""}
-  <div class="row">${PEOPLE.map((p,i)=>`<span class="tag ${doneCount(S.votes[i])===REVIEW.length?"ok":""}">${p}: ${doneCount(S.votes[i])}/${REVIEW.length}</span>`).join("")}</div></div></div>
+  <div class="row"><button class="btn pri" id="maj">Chốt các mục hai người chọn giống nhau</button></div>`:""}
+  <div class="row">${ACTIVE.map(i=>`<span class="tag ${doneCount(S.votes[i])===REVIEW.length?"ok":""}">${PEOPLE[i]}: ${doneCount(S.votes[i])}/${REVIEW.length}</span>`).join("")}</div></div></div>
   <div class="card"><b>Xuất kết quả.</b> Đã chốt ${ids.length-open.length}/${ids.length} mục.
   <div class="row" style="margin-top:8px"><button class="btn pri" id="csv">Tải CSV bản cuối</button><button class="btn" id="ai">Sao chép bảng cho AI</button><button class="btn" id="bak">Tải tệp dự phòng</button>${API?"":`<button class="btn" id="res">Khôi phục</button>`}<input type="file" id="file" accept=".json" hidden></div></div>
   <div class="row"><label class="row muted">Hiện <select id="ff" class="me"><option value="all">Tất cả (${ids.length})</option><option value="open">Chưa chốt (${open.length})</option><option value="split">Ý kiến khác nhau (${sp.length})</option></select></label></div>
   ${show.map(id=>card(id,"final")).join("")||'<div class="card">Không có mục nào.</div>'}`}
 function head(){
   const n=S.me<0?0:doneCount(S.votes[S.me]);
-  $("#prog").textContent=S.me<0?REVIEW.length+" mục cần cả nhóm duyệt":"Đã chọn "+n+"/"+REVIEW.length+" mục";
+  $("#prog").textContent=S.me<0?REVIEW.length+" mục cần duyệt":"Đã chọn "+n+"/"+REVIEW.length+" mục";
   if(API)$("#prog").textContent+=" · "+(stat||"Đã đồng bộ");
   $("#footmsg").textContent=n===REVIEW.length?"Đã đủ, có thể gửi phiếu.":"Còn "+(REVIEW.length-n)+" mục chưa chọn.";
   $("#foot").hidden=tab==="final"||S.me<0;$("#send").hidden=!!API;if(API)$("#footmsg").textContent=(n===REVIEW.length?"Đã duyệt đủ. ":"Còn "+(REVIEW.length-n)+" mục chưa chọn. ")+(stat||"Đã lưu vào bảng chung.");
@@ -269,24 +271,24 @@ async function send(){const n=doneCount(S.votes[S.me]);if(!Object.values(S.votes
   const s="Phiếu duyệt HD5 của "+PEOPLE[S.me]+" ("+n+"/"+REVIEW.length+"): "+location.origin+location.pathname+"#p="+pack(S.me);
   if(navigator.share&&matchMedia("(pointer:coarse)").matches){try{await navigator.share({text:s});return}catch(e){if(e.name==="AbortError")return}}
   if(await copy(s))toast("Đã sao chép phiếu. Dán vào nhóm chat để gửi.");else prompt("Sao chép dòng này để gửi:",s)}
-function majority(){let n=0;[...REVIEW,...extraIds()].forEach(id=>{if(complete(S.final[id]))return;const m={};let tot=0;PEOPLE.forEach((_,i)=>{const v=(S.votes[i]||{})[id];if(!complete(v))return;tot++;const k=v.c+"|"+(v.t||"").trim();(m[k]=m[k]||{n:0,v}).n++});
+function majority(){let n=0;[...REVIEW,...extraIds()].forEach(id=>{if(complete(S.final[id]))return;const m={};let tot=0;votesOf(id).forEach(({v})=>{tot++;const k=v.c+"|"+(v.t||"").trim();(m[k]=m[k]||{n:0,v}).n++});
   const b=Object.values(m).sort((a,b)=>b.n-a.n)[0];if(tot>1&&b.n*2>tot){S.final[id]=b.v.c==="o"?{c:"o",t:b.v.t.trim()}:{c:b.v.c};mark("F",id);n++}});
-  save();render();toast(n?"Đã chốt "+n+" mục có quá nửa số phiếu.":"Chưa có mục nào đạt quá nửa với ít nhất 2 phiếu.")}
+  save();render();toast(n?"Đã chốt "+n+" mục hai người chọn giống nhau.":"Chưa có thêm mục nào hai người chọn giống nhau.")}
 
 // ---- Sự kiện ----
-$("#me").innerHTML='<option value="-1">Chọn tên</option>'+PEOPLE.map((p,i)=>`<option value="${i}">${p}</option>`).join("");
+$("#me").innerHTML='<option value="-1">Chọn tên</option>'+ACTIVE.map(i=>`<option value="${i}">${PEOPLE[i]}</option>`).join("");
 $("#me").onchange=e=>{S.me=+e.target.value;draft={};save();render()};
 $("#send").onclick=send;
 document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
   if(d.tab){tab=d.tab;render();scrollTo(0,0)}
-  else if(d.set){if(d.scope==="final"&&!canFinal())return toast("Bấm Bật chế độ chốt ở đầu trang trước.");const o=d.scope==="final"?S.final:mine(),old=o[d.id]||{},same=b.getAttribute("aria-pressed")==="true";
+  else if(d.set){if(d.scope==="final"&&!canFinal())return toast("Chỉ BS Việt chốt. Hãy chọn đúng tên ở góc trên.");const o=d.scope==="final"?S.final:mine(),old=o[d.id]||{},same=b.getAttribute("aria-pressed")==="true";
     if(same&&d.scope==="final")delete o[d.id];
     else if(!same){o[d.id]={c:d.set};if(d.set==="o")o[d.id].t=d.x??"";if(old.n)o[d.id].n=old.n}
     save();mark(d.scope==="final"?"F":S.me,d.id);redraw(d.id,d.scope);if(d.set==="o"&&d.x===undefined){const i=document.querySelector(`#card-${d.id} [data-text]`);if(i)i.focus()}}
   else if(d.flag){draft[d.flag]=1;$("#rest").innerHTML=restList();document.querySelector(`[data-text="${d.flag}"]`).focus()}
   else if(d.drop){delete draft[d.drop];delete mine()[d.drop];save();mark(S.me,d.drop);$("#rest").innerHTML=restList()}
   else if(b.id==="imp"){const r=importText($("#paste").value);if(!r.n)toast("Không thấy link phiếu nào.");else{render();toast((r.got.length?"Đã nhận: "+r.got.join(", ")+". ":"")+(r.bad?r.bad+" link bị hỏng.":""))}}
-  else if(b.id==="maj")majority();else if(b.id==="out"){Y.chair=!Y.chair;saveY();render()}else if(b.id==="csv")csv();else if(b.id==="ai")ai();
+  else if(b.id==="maj")majority();else if(b.id==="csv")csv();else if(b.id==="ai")ai();
   else if(b.id==="bak")down("HD5_duyet_nhom_du_phong_"+day()+".json",JSON.stringify({app:"hd5_duyet_nhom",...S}),"application/json");
   else if(b.id==="res")$("#file").click()});
 document.addEventListener("input",e=>{const d=e.target.dataset;
