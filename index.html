@@ -105,7 +105,7 @@ function cleanState(d){const r={me:-1,votes:{},final:cleanSet(d&&d.final)};if(d&
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast("Trình duyệt không cho lưu. Hãy gửi phiếu trước khi đóng trang.")}}
 try{S=cleanState(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
 // ---- Đồng bộ với Google Sheet ----
-let Y={chair:false,dirty:{},init:false},busy=false,again=false,timer=0,pend=false,last=0,stat="";
+let Y={chair:false,dirty:{},init:false},busy=false,again=false,timer=0,pend=false,last=0,stat="Đang kết nối…";
 try{const y=JSON.parse(localStorage.getItem(SKEY));if(y&&typeof y==="object")Y={chair:!!y.chair,dirty:y.dirty||{},init:!!y.init}}catch(e){}
 const saveY=()=>{try{localStorage.setItem(SKEY,JSON.stringify(Y))}catch(e){}};
 const canFinal=()=>!API||Y.chair;
